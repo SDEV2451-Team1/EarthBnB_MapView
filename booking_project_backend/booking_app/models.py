@@ -2,6 +2,8 @@ from decimal import Decimal
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+from geopy.exc import GeocoderServiceError, GeocoderTimedOut
+from geopy.geocoders import Nominatim
 
 
 class Amenity(models.Model):
@@ -54,6 +56,8 @@ class Property(models.Model):
     state_province = models.CharField(max_length=100, blank=True, default="")
     postal_code = models.CharField(max_length=20, blank=True, default="")
     country = models.CharField(max_length=100)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
     bedrooms = models.IntegerField()
     # Allow half-bathrooms (e.g., 2.5)
     bathrooms = models.DecimalField(max_digits=4, decimal_places=1)
@@ -73,11 +77,44 @@ class Property(models.Model):
 
     class Meta:
         verbose_name_plural = "properties"
-        # Default to newest listings first 
+        # Default to newest listings first
         ordering = ["-created_at"]
 
     def __str__(self):
         return f"{self.title} ({self.city})"
+
+    def get_full_address(self):
+        """Build a clean comma-separated address, skipping blank fields."""
+        parts = [self.address, self.city, self.state_province, self.postal_code, self.country]
+        return ", ".join(part.strip() for part in parts if part and part.strip())
+
+    def geocode_address(self):
+        """Populate latitude and longitude using OpenStreetMap Nominatim."""
+        geolocator = Nominatim(user_agent="earthbnb_app/1.0")
+        try:
+            location = geolocator.geocode(self.get_full_address(), timeout=10)
+            if not location:
+                # Fallback to city + country for vague addresses (e.g., "Fira Village")
+                location = geolocator.geocode(f"{self.city}, {self.country}", timeout=10)
+            if location:
+                self.latitude = location.latitude
+                self.longitude = location.longitude
+        except (GeocoderTimedOut, GeocoderServiceError):
+            pass
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        # Skip geocoding if we're explicitly only updating unrelated fields (or coordinates directly)
+        address_fields = {"address", "city", "state_province", "postal_code", "country"}
+        should_check_geocode = (
+            update_fields is None
+            or bool(set(update_fields) & address_fields)
+        )
+
+        if should_check_geocode and (self.latitude is None or self.longitude is None):
+            self.geocode_address()
+
+        super().save(*args, **kwargs)
 
 
 class PropertyAmenity(models.Model):

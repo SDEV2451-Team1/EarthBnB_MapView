@@ -41,6 +41,8 @@ class ReadOnlyPropertySerializer(serializers.ModelSerializer):
             "state_province",
             "postal_code",
             "country",
+            "latitude",
+            "longitude",
             "bedrooms",
             "bathrooms",
             "max_guests",
